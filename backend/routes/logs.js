@@ -1,0 +1,4 @@
+const express=require('express');const router=express.Router();const {protect,getCompanyId}=require('../middleware/auth');const AuditLog=require('../models/AuditLog');
+router.use(protect,(req,res,next)=>{if(req.user.role==='admin'||req.user.hasPermission('logs.view'))return next();return res.status(403).json({message:'ليس لديك صلاحية عرض سجل العمليات'});});
+router.get('/',async(req,res)=>{try{const filter={company:getCompanyId(req)};if(req.query.action)filter.action=req.query.action;if(req.query.userId)filter.user=req.query.userId;const df={};if(req.query.from){const d=new Date(req.query.from);d.setHours(0,0,0,0);df.$gte=d;}if(req.query.to){const d=new Date(req.query.to);d.setHours(23,59,59,999);df.$lte=d;}if(Object.keys(df).length)filter.createdAt=df;const rows=await AuditLog.find(filter).populate('user','name username').sort({createdAt:-1}).limit(1000);res.json(rows);}catch(e){res.status(500).json({message:e.message});}});
+module.exports=router;

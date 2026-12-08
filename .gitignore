@@ -1,0 +1,17 @@
+node_modules/
+**/node_modules/
+dist/
+**/dist/
+.env
+.env.*
+!.env.example
+backend/.env
+frontend/.env
+*.log
+.DS_Store
+backend/uploads/*
+!backend/uploads/.gitkeep
+certbot/conf/
+certbot/www/
+*.pem
+*.key

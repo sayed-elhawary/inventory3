@@ -1,0 +1,114 @@
+services:
+  mongo:
+    image: mongo:7.0
+    container_name: inventorydb_mongo
+    restart: unless-stopped
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all"]
+    volumes:
+      - inventorydb_mongo_data:/data/db
+    networks:
+      - inventorydb_net2
+    environment:
+      TZ: Africa/Cairo
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          mongosh --quiet --eval 'try { rs.status() } catch (e) {
+          rs.initiate({_id:"rs0",members:[{_id:0,host:"mongo:27017"}]})
+          }; print(db.hello().isWritablePrimary === true ? "ready" : "waiting")' | tail -n 1 | grep -qx ready
+      interval: 5s
+      timeout: 10s
+      retries: 30
+      start_period: 10s
+
+  backend:
+    build: ./backend
+    container_name: inventorydb_backend
+    restart: unless-stopped
+    env_file:
+      - ./backend/.env
+    environment:
+      PORT: 5007
+      MONGO_URI: mongodb://mongo:27017/warehouse_db?replicaSet=rs0
+      NODE_ENV: production
+      TZ: Africa/Cairo
+      TRUST_PROXY: 2
+    volumes:
+      - ./backend/uploads:/app/uploads
+    depends_on:
+      mongo:
+        condition: service_healthy
+    networks:
+      - inventorydb_net2
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5007/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        VITE_API_URL: /api
+    container_name: inventorydb_frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - inventorydb_net2
+    environment:
+      TZ: Africa/Cairo
+    volumes:
+      - ./frontend/nginx-ssl.conf:/etc/nginx/conf.d/default.conf:ro
+
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: inventorydb_nginx
+    restart: unless-stopped
+    depends_on:
+      - frontend
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./certbot/conf:/etc/letsencrypt:ro
+      - ./certbot/www:/var/www/certbot:ro
+    networks:
+      - inventorydb_net2
+    command:
+      - /bin/sh
+      - -c
+      - |
+        (while true; do sleep 6h; nginx -s reload; done) &
+        exec nginx -g 'daemon off;'
+
+  certbot:
+    image: certbot/certbot
+    container_name: inventorydb_certbot
+    restart: unless-stopped
+    depends_on:
+      - nginx
+    volumes:
+      - ./certbot/conf:/etc/letsencrypt
+      - ./certbot/www:/var/www/certbot
+    networks:
+      - inventorydb_net2
+    entrypoint: ["/bin/sh", "-c"]
+    command: |
+      while true; do
+        certbot renew --webroot -w /var/www/certbot --quiet
+        sleep 12h
+      done
+
+volumes:
+  inventorydb_mongo_data:
+
+networks:
+  inventorydb_net2:
+    name: inventorydb_net2
+    driver: bridge
